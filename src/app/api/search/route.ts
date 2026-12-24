@@ -5,20 +5,22 @@ import { searchVideos } from "@/lib/youtube";
 
 const STATUS = { quota: 503, config: 503, notFound: 404, upstream: 502, rateLimited: 429 } as const;
 
+const NO_STORE = { "Cache-Control": "no-store" };
+
 /** Next page of search results, for the "Load more" button. */
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const q = normalizeQuery(url.searchParams.get("q"));
   const pageToken = (url.searchParams.get("pageToken") ?? "").slice(0, 200);
   if (!q || !/^[\w-]+$/.test(pageToken)) {
-    return Response.json({ error: "badRequest" }, { status: 400 });
+    return Response.json({ error: "badRequest" }, { status: 400, headers: NO_STORE });
   }
 
   const limit = searchLimiter.check(clientKey(request.headers));
   if (!limit.ok) {
     return Response.json(
       { error: "rateLimited" },
-      { status: 429, headers: { "Retry-After": String(limit.retryAfter) } },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(limit.retryAfter) } },
     );
   }
 
@@ -34,6 +36,6 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     const code = errorCode(error);
-    return Response.json({ error: code }, { status: STATUS[code], headers: { "Cache-Control": "no-store" } });
+    return Response.json({ error: code }, { status: STATUS[code], headers: NO_STORE });
   }
 }

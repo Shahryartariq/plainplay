@@ -3,14 +3,14 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { ErrorState } from "@/components/error-state";
+import { ErrorState, Message } from "@/components/error-state";
 import { LoadMore } from "@/components/load-more";
 import { ResultItem } from "@/components/result-item";
 import { normalizeQuery } from "@/lib/format";
 import { clientKey, searchLimiter } from "@/lib/rate-limit";
 import { LENGTH_FILTERS, SORT_ORDERS, errorCode, parseLength, parseSort, type LengthFilter, type SortOrder } from "@/lib/types";
 import { searchVideos } from "@/lib/youtube";
-import { hrefForInput, parseYouTubeInput } from "@/lib/youtube-url";
+import { hrefForInput, parseYouTubeInput, unsupportedMessage } from "@/lib/youtube-url";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -22,6 +22,7 @@ export async function generateMetadata({ searchParams }: PageProps<"/search">): 
   const q = normalizeQuery(first((await searchParams).q));
   return {
     title: q ? `“${q}”` : "Search",
+    alternates: {},
     robots: { index: false, follow: false },
   };
 }
@@ -39,8 +40,12 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
   if (!q) redirect("/");
 
   // A pasted link submitted without JavaScript still goes to the video.
-  const parsed = parseYouTubeInput(q);
-  if (parsed && parsed.type !== "unsupported") redirect(hrefForInput(parsed));
+  // So does one shared from another app (see the share target in manifest.ts).
+  const parsed = parseYouTubeInput(first(sp.q) ?? "");
+  if (parsed?.type === "unsupported") {
+    return <Message title="Plainplay can't open that link" body={unsupportedMessage(parsed.reason)} />;
+  }
+  if (parsed) redirect(hrefForInput(parsed));
 
   const length = parseLength(first(sp.length));
   const sort = parseSort(first(sp.sort));
@@ -49,7 +54,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
   // Everything below depends on the clock and the visitor, so render it per request.
   await connection();
   const limit = searchLimiter.check(clientKey(await headers()));
-  if (!limit.ok) return <ErrorState code="rateLimited" retryHref={self} />;
+  if (!limit.ok) return <ErrorState code="rateLimited" retryHref={self} retryAfter={limit.retryAfter} />;
 
   let result;
   try {
@@ -96,7 +101,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
         </nav>
       </div>
 
-      {result.items.length === 0 ? (
+      {result.items.length === 0 && !result.nextPageToken ? (
         <div className="empty-state">
           <h2 className="empty-state__title">No videos found</h2>
           <p className="empty-state__body">
@@ -111,11 +116,15 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
         </div>
       ) : (
         <>
-          <ol className="results" aria-label="Results">
-            {result.items.map((v, i) => (
-              <ResultItem key={v.id} video={v} priority={i < 2} />
-            ))}
-          </ol>
+          {result.items.length > 0 ? (
+            <ol className="results" aria-label="Results">
+              {result.items.map((v, i) => (
+                <ResultItem key={v.id} video={v} preload={i < 2} />
+              ))}
+            </ol>
+          ) : (
+            <p className="notice">Nothing on the first page can be played here. There are more results below.</p>
+          )}
           <LoadMore
             key={self}
             q={q}

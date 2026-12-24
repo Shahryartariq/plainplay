@@ -43,5 +43,10 @@ function limitFromEnv(): number {
   return Number.isInteger(n) && n > 0 ? n : 30;
 }
 
-/** Searches cost 100 quota units each, so they get a limit (per 10 minutes). */
-export const searchLimiter = new RateLimiter(limitFromEnv(), 10 * 60 * 1000);
+const WINDOW = 10 * 60 * 1000;
+
+/** YouTube allows 100 searches a day for the whole site, so each visitor gets a limit. */
+export const searchLimiter = new RateLimiter(limitFromEnv(), WINDOW);
+
+/** A long playlist takes over 20 calls to YouTube. Every video opened in one counts once. */
+export const playlistLimiter = new RateLimiter(limitFromEnv() * 4, WINDOW);
