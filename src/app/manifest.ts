@@ -8,6 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: SITE.description,
     start_url: "/",
     display: "standalone",
+    // On a phone with Plainplay installed, "Share" in the YouTube app can open the video here.
+    share_target: { action: "/search", method: "GET", params: { text: "q" } },
     background_color: "#f6f6f2",
     theme_color: "#2a6a54",
     icons: [

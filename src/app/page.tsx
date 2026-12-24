@@ -5,9 +5,22 @@ import { SettingsMenu } from "@/components/settings-menu";
 import { SiteFooter } from "@/components/site-footer";
 import { SITE } from "@/lib/site";
 
+const ABOUT = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: SITE.name,
+  url: SITE.url,
+  description: SITE.description,
+  applicationCategory: "MultimediaApplication",
+  operatingSystem: "Any",
+  isAccessibleForFree: true,
+  offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
+};
+
 export default function HomePage() {
   return (
     <div className="home">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ABOUT).replace(/</g, "\\u003c") }} />
       <div className="home__top">
         <SettingsMenu />
       </div>

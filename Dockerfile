@@ -1,5 +1,5 @@
 # Plainplay as a small standalone Node server.
-#   docker build -t plainplay .
+#   docker build -t plainplay --build-arg SITE_URL=https://example.com .
 #   docker run -p 3000:3000 -e YOUTUBE_API_KEY=... plainplay
 
 FROM node:22-alpine AS deps
@@ -9,7 +9,9 @@ RUN npm ci
 
 FROM node:22-alpine AS build
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1 BUILD_STANDALONE=1
+# The public address goes into the pages when they are built, not when they run.
+ARG SITE_URL=http://localhost:3000
+ENV NEXT_TELEMETRY_DISABLED=1 BUILD_STANDALONE=1 SITE_URL=$SITE_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
