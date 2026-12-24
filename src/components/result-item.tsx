@@ -5,7 +5,7 @@ import type { VideoSummary } from "@/lib/types";
 import { watchHref } from "@/lib/youtube-url";
 
 /** One search result. Used by the server-rendered page and by "Load more". */
-export function ResultItem({ video, priority = false }: { video: VideoSummary; priority?: boolean }) {
+export function ResultItem({ video, preload = false }: { video: VideoSummary; preload?: boolean }) {
   const duration = video.live ? "Live" : video.durationSec !== null ? formatClock(video.durationSec) : null;
   const spoken = video.live ? "Live" : video.durationSec !== null ? spokenDuration(video.durationSec) : null;
   const ago = video.publishedAt ? timeAgo(video.publishedAt) : "";
@@ -20,7 +20,7 @@ export function ResultItem({ video, priority = false }: { video: VideoSummary; p
             width={320}
             height={180}
             sizes="(max-width: 640px) 100vw, 260px"
-            priority={priority}
+            preload={preload}
             unoptimized
           />
           {duration && (
