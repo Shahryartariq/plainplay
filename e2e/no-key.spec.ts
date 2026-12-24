@@ -25,3 +25,19 @@ test("a playlist link explains the setup problem", async ({ page }) => {
   await page.goto("/watch?list=PLhQjrBD2T381WAHyx1pq-sBfykqMBI7V4");
   await expect(page.getByRole("heading", { name: "Search isn't set up yet" })).toBeVisible();
 });
+
+// This server uses the normal limits. Each test is its own visitor.
+test("one visitor can't use up everyone's searches", async ({ request }) => {
+  const visit = (n: string) => request.get("/search?q=typescript", { headers: { "x-forwarded-for": n } }).then((r) => r.text());
+  for (let i = 0; i < 30; i++) expect(await visit("10.0.0.1")).not.toContain("a lot in a short time");
+  expect(await visit("10.0.0.1")).toContain("try again in 10 minutes");
+  expect(await visit("10.0.0.2")).not.toContain("a lot in a short time");
+});
+
+test("loading playlists has its own, higher limit", async ({ request }) => {
+  const visit = () => request.get("/watch?list=PLhQjrBD2T381WAHyx1pq", { headers: { "x-forwarded-for": "10.0.0.3" } }).then((r) => r.text());
+  for (let i = 0; i < 12; i++) {
+    for (const html of await Promise.all(Array.from({ length: 10 }, visit))) expect(html).not.toContain("a lot in a short time");
+  }
+  expect(await visit()).toContain("a lot in a short time");
+});

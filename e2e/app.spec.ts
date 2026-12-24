@@ -304,6 +304,8 @@ test.describe("accessibility", () => {
       await setPrefs(page, { theme });
       for (const path of ["/", "/search?q=everything", "/watch?v=sampleVid01&list=PLsampleCourse01", "/privacy"]) {
         await page.goto(path);
+        // The page streams in after a skeleton. Check the page, not whichever of the two is up.
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         if (path.startsWith("/watch")) await waitForPlayer(page);
         const results = await new AxeBuilder({ page }).exclude("iframe").analyze();
         expect(results.violations, `${path}: ${results.violations.map((v) => v.id).join(", ")}`).toEqual([]);
