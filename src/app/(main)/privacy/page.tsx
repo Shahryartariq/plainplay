@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ClearSavedPlaces } from "@/components/clear-saved-places";
 import { SITE } from "@/lib/site";
+
+const description = "What Plainplay stores and what it sends to YouTube.";
 
 export const metadata: Metadata = {
   title: "Privacy",
-  description: "What Plainplay stores and what it sends to YouTube.",
+  description,
   alternates: { canonical: "/privacy" },
+  openGraph: { type: "website", siteName: SITE.name, title: `Privacy · ${SITE.name}`, description, url: "/privacy" },
+  twitter: { card: "summary_large_image", title: `Privacy · ${SITE.name}`, description },
 };
 
 export default function PrivacyPage() {
@@ -18,8 +23,13 @@ export default function PrivacyPage() {
       <ul>
         <li>Your settings: theme, thumbnails, the paused-video cover and playlist autoplay.</li>
         <li>Where you stopped in each video, so you can pick up later. Up to 200 videos are kept.</li>
+        <li>Which videos you finished, and the last one you watched in each playlist.</li>
       </ul>
-      <p>Both live in your browser&apos;s local storage. Clearing site data removes them.</p>
+      <p>
+        All of it lives in your browser&apos;s local storage and is never sent anywhere. Clearing site data removes it,
+        and so does this button, which leaves your settings alone:
+      </p>
+      <ClearSavedPlaces />
 
       <h2>What goes to YouTube</h2>
       <ul>
@@ -38,8 +48,8 @@ export default function PrivacyPage() {
 
       <h2>What the server keeps</h2>
       <p>
-        To stop one visitor from using up the shared search allowance, the server counts searches per network address
-        for ten minutes, in memory only. Nothing is written to a database.
+        To stop one visitor from using up the shared allowance, the server counts searches and playlist loads per
+        network address for ten minutes, in memory only. Nothing is written to a database.
       </p>
 
       <p>

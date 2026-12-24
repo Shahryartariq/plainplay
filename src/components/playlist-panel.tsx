@@ -1,16 +1,22 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { formatClock, formatSpan } from "@/lib/format";
 import type { Playlist } from "@/lib/types";
 import { watchHref } from "@/lib/youtube-url";
-import { ListIcon } from "./icons";
+import { CheckIcon, ListIcon } from "./icons";
+import { resumeIndex, useCourses } from "./player/courses";
 
 export function PlaylistPanel({ playlist, currentId }: { playlist: Playlist; currentId: string }) {
   const listRef = useRef<HTMLOListElement>(null);
   const index = playlist.items.findIndex((v) => v.id === currentId);
+  const courses = useCourses();
+  const watched = useMemo(() => new Set(courses.watched), [courses.watched]);
+  const watchedHere = playlist.items.reduce((n, v) => n + (watched.has(v.id) ? 1 : 0), 0);
+  const ids = useMemo(() => playlist.items.map((v) => v.id), [playlist.items]);
+  const resume = resumeIndex(ids, index, courses.last[playlist.id], watched);
 
   // Keep the current video in view inside the list (without moving the page).
   useEffect(() => {
@@ -28,10 +34,16 @@ export function PlaylistPanel({ playlist, currentId }: { playlist: Playlist; cur
           <p className="playlist__meta">
             {index >= 0 ? `${index + 1} of ${playlist.items.length}` : `${playlist.items.length} videos`}
             {playlist.totalSec > 0 && ` · ${formatSpan(playlist.totalSec)} total`}
+            {watchedHere > 0 && ` · ${watchedHere} watched`}
             {playlist.truncated && " · first 500 shown"}
           </p>
         </div>
       </div>
+      {resume !== null && (
+        <Link className="playlist__resume" href={watchHref({ id: ids[resume], list: playlist.id })}>
+          Pick up at {resume + 1}. {playlist.items[resume].title}
+        </Link>
+      )}
       <ol ref={listRef} className="playlist__items">
         {playlist.items.map((v, i) => {
           const current = v.id === currentId;
@@ -43,7 +55,7 @@ export function PlaylistPanel({ playlist, currentId }: { playlist: Playlist; cur
                 aria-current={current ? "true" : undefined}
               >
                 <span className="playlist__index" aria-hidden>
-                  {current ? "▶" : i + 1}
+                  {current ? "▶" : watched.has(v.id) ? <CheckIcon width={16} height={16} /> : i + 1}
                 </span>
                 <span className="playlist__thumb thumb">
                   <Image src={v.thumbnail} alt="" width={120} height={68} unoptimized />
@@ -52,6 +64,7 @@ export function PlaylistPanel({ playlist, currentId }: { playlist: Playlist; cur
                   <span className="playlist__item-title">{v.title}</span>
                   <span className="playlist__item-meta">
                     {v.live ? "Live" : v.durationSec !== null ? formatClock(v.durationSec) : ""}
+                    {watched.has(v.id) && <span className="visually-hidden">, watched</span>}
                   </span>
                 </span>
               </Link>
