@@ -38,7 +38,9 @@ export function tokenizeDescription(text: string): DescriptionToken[] {
     push(text.slice(last, index));
     if (match[1]) {
       // Trailing punctuation usually belongs to the sentence, not the URL.
-      const url = match[1].replace(/[),.;:!?\]]+$/, "");
+      let url = match[1].replace(/[),.;:!?\]]+$/, "");
+      // Keep a closing bracket that belongs to the link: …/wiki/Rust_(film)
+      if (match[1][url.length] === ")" && url.split("(").length > url.split(")").length) url += ")";
       tokens.push({ kind: "link", value: url, href: url });
       push(match[1].slice(url.length));
     } else if (match[2]) {

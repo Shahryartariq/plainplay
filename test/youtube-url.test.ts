@@ -79,6 +79,31 @@ describe("parseYouTubeInput", () => {
   });
 });
 
+describe("pasted text that isn't a tidy link", () => {
+  it("reads long links in full", () => {
+    const long = `https://www.youtube.com/watch?pp=${"a".repeat(400)}&v=${ID}&list=${LIST}&t=90s`;
+    expect(parseYouTubeInput(long)).toEqual({ type: "video", id: ID, list: LIST, start: 90 });
+  });
+
+  it("finds the link in shared text", () => {
+    expect(parseYouTubeInput(`Watch "A talk" on YouTube https://youtu.be/${ID}?si=x`)).toEqual({ type: "video", id: ID });
+    expect(parseYouTubeInput(`https://example.com then\nhttps://www.youtube.com/playlist?list=${LIST}`)).toEqual({
+      type: "playlist",
+      list: LIST,
+    });
+  });
+
+  it("still searches for words that mention YouTube or a link it can't open", () => {
+    expect(parseYouTubeInput("how does youtube.com/watch work")).toBeNull();
+    expect(parseYouTubeInput("https://www.youtube.com/@someone best talks")).toBeNull();
+  });
+
+  it("copes with huge input", () => {
+    expect(parseYouTubeInput("https://".repeat(100_000))).toBeNull();
+    expect(parseYouTubeInput(" ".repeat(100_000))).toBeNull();
+  });
+});
+
 describe("parseStart", () => {
   it.each([
     ["90", 90],

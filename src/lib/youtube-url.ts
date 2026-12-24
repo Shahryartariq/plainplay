@@ -8,6 +8,9 @@ export type ParsedInput =
   | { type: "playlist"; list: string }
   | { type: "unsupported"; reason: "channel" | "other" };
 
+/** Longest pasted text that is looked at. Real YouTube links are far shorter. */
+export const MAX_INPUT = 2000;
+
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const LIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
 
@@ -52,8 +55,7 @@ function clampStart(n: number): number | undefined {
 }
 
 function toUrl(raw: string): URL | null {
-  let text = raw.trim();
-  if (!text || /\s/.test(text)) return null;
+  let text = raw;
   if (!/^https?:\/\//i.test(text)) {
     if (!/^(?:www\.|m\.|music\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)\//i.test(text)) {
       return null;
@@ -67,7 +69,27 @@ function toUrl(raw: string): URL | null {
   }
 }
 
+/** Shared text often wraps the link in words: "Watch this https://youtu.be/…". */
+const LINK_IN_TEXT = /https?:\/\/[^\s<>"']+/gi;
+
 export function parseYouTubeInput(raw: string): ParsedInput | null {
+  const text = raw.slice(0, MAX_INPUT).trim();
+  if (!/\s/.test(text)) return parseLink(text);
+  for (const [link] of text.matchAll(LINK_IN_TEXT)) {
+    const parsed = parseLink(link);
+    if (parsed && parsed.type !== "unsupported") return parsed;
+  }
+  return null;
+}
+
+/** Why a YouTube link can't be opened, and what to paste instead. */
+export function unsupportedMessage(reason: "channel" | "other"): string {
+  return reason === "channel"
+    ? "Channel links aren't supported. Paste a link to a video or a playlist."
+    : "That YouTube link isn't one Plainplay can open. Paste a link to a video or a playlist.";
+}
+
+function parseLink(raw: string): ParsedInput | null {
   const url = toUrl(raw);
   if (!url) return null;
   const host = url.hostname.toLowerCase();

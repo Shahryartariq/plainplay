@@ -81,8 +81,22 @@ export function formatDate(iso: string): string {
   return Number.isNaN(t) ? "" : dateFormat.format(t);
 }
 
+/**
+ * Cuts text to a length without leaving half an emoji at the end. Half of one
+ * makes encodeURIComponent throw.
+ */
+export function cutText(text: string, max: number): string {
+  return text.slice(0, max).replace(/\p{Surrogate}/gu, "").trimEnd();
+}
+
 /** Collapse whitespace and cap length so a search is a sane cache key. */
 export function normalizeQuery(value: unknown): string {
   if (typeof value !== "string") return "";
-  return value.replace(/\s+/g, " ").trim().slice(0, 120);
+  return cutText(value.replace(/\s+/g, " ").trim(), 120);
+}
+
+/** How long a rate-limited visitor has to wait: 400 → "in 7 minutes". */
+export function waitText(seconds: number | undefined): string {
+  const minutes = Math.ceil((seconds ?? 60) / 60);
+  return minutes > 1 ? `in ${minutes} minutes` : "in a minute";
 }
