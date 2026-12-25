@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import { connection } from "next/server";
 import { CopyLink } from "@/components/copy-link";
 import { Description } from "@/components/description";
 import { ErrorState } from "@/components/error-state";
@@ -7,7 +9,9 @@ import { ExternalIcon } from "@/components/icons";
 import { Player } from "@/components/player/player";
 import { PlaylistPanel } from "@/components/playlist-panel";
 import { formatDate, formatSpan } from "@/lib/format";
-import { errorCode, type Playlist, type VideoDetail } from "@/lib/types";
+import { clientKey, playlistLimiter } from "@/lib/rate-limit";
+import { SITE } from "@/lib/site";
+import { YouTubeError, errorCode, type Playlist, type VideoDetail } from "@/lib/types";
 import { getPlaylist, getVideo } from "@/lib/youtube";
 import { isPlayableListId, isVideoId, parseStart, watchHref, youtubeWatchUrl } from "@/lib/youtube-url";
 
@@ -28,22 +32,30 @@ async function readParams(searchParams: PageProps<"/watch">["searchParams"]) {
 
 export async function generateMetadata({ searchParams }: PageProps<"/watch">): Promise<Metadata> {
   const { id } = await readParams(searchParams);
-  const robots = { index: false, follow: false };
-  if (!id) return { title: "Watch", robots };
+  // `alternates` is emptied because the layout's canonical address is the home page.
+  const base = { robots: { index: false, follow: false }, alternates: {} };
+  if (!id) return { title: "Watch", ...base };
   try {
-    const video = await getVideo(id);
-    return { title: video.title, robots };
+    const { title, channelTitle, thumbnail } = await getVideo(id);
+    const description = `${channelTitle ? `By ${channelTitle}. ` : ""}Watch it on ${SITE.name} with no feed and no recommendations.`;
+    return {
+      title,
+      description,
+      ...base,
+      // What a chat app shows when someone shares the link.
+      openGraph: { type: "video.other", siteName: SITE.name, title, description, url: watchHref({ id }), images: [thumbnail] },
+      twitter: { card: "summary_large_image", title, description, images: [thumbnail] },
+    };
   } catch {
-    return { title: "Video not found", robots };
+    return { title: "Video not found", ...base };
   }
 }
 
-async function loadPlaylist(list: string): Promise<Playlist | null> {
-  try {
-    return await getPlaylist(list);
-  } catch {
-    return null;
-  }
+async function loadPlaylist(list: string): Promise<Playlist> {
+  await connection();
+  const limit = playlistLimiter.check(clientKey(await headers()));
+  if (!limit.ok) throw new YouTubeError("rateLimited", undefined, limit.retryAfter);
+  return getPlaylist(list);
 }
 
 export default async function WatchPage({ searchParams }: PageProps<"/watch">) {
@@ -53,9 +65,10 @@ export default async function WatchPage({ searchParams }: PageProps<"/watch">) {
   if (!id && list) {
     let playlist: Playlist;
     try {
-      playlist = await getPlaylist(list);
+      playlist = await loadPlaylist(list);
     } catch (error) {
-      return <ErrorState code={errorCode(error)} retryHref={watchHref({ list })} />;
+      const retryAfter = error instanceof YouTubeError ? error.retryAfter : undefined;
+      return <ErrorState code={errorCode(error)} retryHref={watchHref({ list })} retryAfter={retryAfter} />;
     }
     redirect(watchHref({ id: playlist.items[0].id, list }));
   }
@@ -66,7 +79,7 @@ export default async function WatchPage({ searchParams }: PageProps<"/watch">) {
       (video): { video: VideoDetail } => ({ video }),
       (error: unknown) => ({ error }),
     ),
-    list ? loadPlaylist(list) : Promise.resolve(null),
+    list ? loadPlaylist(list).catch(() => null) : null,
   ]);
   if ("error" in videoResult) {
     if (errorCode(videoResult.error) === "notFound") notFound();

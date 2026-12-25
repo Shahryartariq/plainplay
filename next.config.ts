@@ -16,7 +16,8 @@ const csp = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  ...(isDev ? [] : ["upgrade-insecure-requests"]),
+  // No upgrade-insecure-requests: every source above is https or this site, and it
+  // breaks the site when it runs over plain http, like Docker on a home network.
 ].join("; ");
 
 const nextConfig: NextConfig = {

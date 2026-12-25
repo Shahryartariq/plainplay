@@ -1,48 +1,50 @@
 /** Remembers where you stopped in each video (this browser only). */
+import { createLocalStore } from "@/lib/local-store";
 
-const KEY = "plainplay:positions";
 const MAX_ENTRIES = 200;
-const MIN_SECONDS = 30;
+export const MIN_SECONDS = 30;
 const END_MARGIN = 20;
 
-type Store = Record<string, [seconds: number, savedAt: number]>;
+type Positions = Record<string, [seconds: number, savedAt: number]>;
 
-function load(): Store {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return parsed && typeof parsed === "object" ? (parsed as Store) : {};
-  } catch {
-    return {};
-  }
+function sanitize(value: unknown): Positions {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, [number, number]] =>
+        Array.isArray(entry[1]) && Number.isFinite(entry[1][0]) && Number.isFinite(entry[1][1]),
+    ),
+  );
 }
 
-function save(store: Store) {
-  try {
-    const entries = Object.entries(store).sort((a, b) => b[1][1] - a[1][1]).slice(0, MAX_ENTRIES);
-    localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch {
-    // Storage full or blocked: resuming is a nice-to-have.
-  }
-}
+const store = createLocalStore("plainplay:positions", sanitize);
 
 export function getPosition(id: string): number | undefined {
-  const entry = load()[id];
-  if (!Array.isArray(entry) || typeof entry[0] !== "number") return undefined;
-  return entry[0] >= MIN_SECONDS ? Math.floor(entry[0]) : undefined;
+  const seconds = store.read()[id]?.[0];
+  return seconds !== undefined && seconds >= MIN_SECONDS ? Math.floor(seconds) : undefined;
 }
 
+/** Saves a place. The first seconds and the closing credits aren't worth coming back to. */
 export function setPosition(id: string, seconds: number, duration: number) {
-  const store = load();
-  const nearEnd = duration > 0 && duration - seconds < END_MARGIN;
-  if (seconds < MIN_SECONDS || nearEnd) delete store[id];
-  else store[id] = [Math.floor(seconds), Date.now()];
-  save(store);
+  if (!Number.isFinite(seconds)) return;
+  if (seconds < MIN_SECONDS || isNearEnd(seconds, duration)) {
+    clearPosition(id);
+    return;
+  }
+  const all: Positions = { ...store.read(), [id]: [Math.floor(seconds), Date.now()] };
+  const newest = Object.entries(all).sort((a, b) => b[1][1] - a[1][1]).slice(0, MAX_ENTRIES);
+  store.write(Object.fromEntries(newest));
 }
 
 export function clearPosition(id: string) {
-  const store = load();
-  if (id in store) {
-    delete store[id];
-    save(store);
-  }
+  const { [id]: removed, ...rest } = store.read();
+  if (removed) store.write(rest);
+}
+
+export function clearAllPositions() {
+  store.clear();
+}
+
+export function isNearEnd(seconds: number, duration: number): boolean {
+  return duration > 0 && duration - seconds < END_MARGIN;
 }

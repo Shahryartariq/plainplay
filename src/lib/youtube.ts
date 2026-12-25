@@ -1,8 +1,8 @@
 import "server-only";
 import { cacheLife } from "next/cache";
-import { parseIsoDuration } from "./format";
+import { cutText, parseIsoDuration } from "./format";
 import { samplePlaylist, sampleSearch, sampleVideo } from "./samples";
-import type { Playlist, SearchInput, SearchResult, VideoDetail, VideoSummary, YouTubeErrorCode } from "./types";
+import type { Playlist, PlaylistItem, SearchInput, SearchResult, VideoDetail, VideoSummary, YouTubeErrorCode } from "./types";
 import { YouTubeError, errorCode } from "./types";
 
 const API = "https://www.googleapis.com/youtube/v3";
@@ -58,7 +58,30 @@ function requireKey() {
 // ---------------------------------------------------------------- API calls
 
 interface ApiErrorBody {
-  error?: { code?: number; message?: string; errors?: { reason?: string }[] };
+  error?: {
+    code?: number;
+    message?: string;
+    errors?: { reason?: string }[];
+    details?: { reason?: string }[];
+  };
+}
+
+/** Google reports the same problem in an old and a new format, so read both. */
+function apiError(status: number, body: ApiErrorBody): YouTubeError {
+  const old = body.error?.errors?.[0]?.reason ?? "";
+  const reasons = [old, ...(body.error?.details ?? []).map((d) => d.reason ?? "")].join(" ").trim();
+
+  if (/quotaExceeded|dailyLimitExceeded/.test(reasons)) return new YouTubeError("quota");
+  if (/rateLimitExceeded|RATE_LIMIT_EXCEEDED/i.test(reasons)) {
+    // Used for both the daily allowance and short bursts. A burst is over in a minute.
+    const burst = /per ?minute/i.test(JSON.stringify(body.error));
+    return burst ? new YouTubeError("upstream", reasons) : new YouTubeError("quota");
+  }
+  if (status === 404 || /NotFound|playlistItemsNotAccessible/.test(reasons)) return new YouTubeError("notFound");
+  if (/keyInvalid|keyExpired|accessNotConfigured|forbidden|ipRefererBlocked|API_KEY_|SERVICE_DISABLED/.test(reasons) || status === 401) {
+    return new YouTubeError("config", reasons || `HTTP ${status}`);
+  }
+  return new YouTubeError("upstream", reasons || `HTTP ${status}`);
 }
 
 async function api<T>(path: string, params: Record<string, string>): Promise<T> {
@@ -80,16 +103,7 @@ async function api<T>(path: string, params: Record<string, string>): Promise<T> 
   }
 
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as ApiErrorBody;
-    const reason = body.error?.errors?.[0]?.reason ?? "";
-    if (/quotaExceeded|dailyLimitExceeded|rateLimitExceeded|userRateLimitExceeded/.test(reason)) {
-      throw new YouTubeError("quota");
-    }
-    if (/keyInvalid|keyExpired|accessNotConfigured|forbidden|ipRefererBlocked/.test(reason) || res.status === 401) {
-      throw new YouTubeError("config", reason || `HTTP ${res.status}`);
-    }
-    if (res.status === 404 || /NotFound/.test(reason)) throw new YouTubeError("notFound");
-    throw new YouTubeError("upstream", reason || `HTTP ${res.status}`);
+    throw apiError(res.status, (await res.json().catch(() => ({}))) as ApiErrorBody);
   }
   return (await res.json()) as T;
 }
@@ -113,7 +127,7 @@ const VIDEO_FIELDS =
 
 function firstLines(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > 180 ? `${flat.slice(0, 177).trimEnd()}…` : flat;
+  return flat.length > 180 ? `${cutText(flat, 177)}…` : flat;
 }
 
 export function toSummary(v: ApiVideo): VideoSummary | null {
@@ -133,6 +147,11 @@ export function toSummary(v: ApiVideo): VideoSummary | null {
     thumbnail: s.thumbnails?.medium?.url ?? s.thumbnails?.high?.url ?? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
     snippet: firstLines(s.description ?? ""),
   };
+}
+
+/** Only what the playlist panel shows, so a long course stays a small download. */
+function toPlaylistItem({ id, title, durationSec, live, thumbnail }: VideoSummary): PlaylistItem {
+  return { id, title, durationSec, live, thumbnail };
 }
 
 async function videosById(ids: string[]): Promise<ApiVideo[]> {
@@ -273,46 +292,49 @@ export async function getVideo(id: string): Promise<VideoDetail> {
 
 // ---------------------------------------------------------------- playlist
 
+type PlaylistInfo = { items?: { snippet?: { title?: string } }[] };
+type PlaylistPage = { nextPageToken?: string; items?: { contentDetails?: { videoId?: string } }[] };
+
+/**
+ * Every video in a playlist, in order. Pages have to be read one after another,
+ * but the details of each page are fetched while the next page loads.
+ */
+async function playlistVideos(id: string): Promise<{ ids: string[]; details: ApiVideo[]; truncated: boolean }> {
+  const ids: string[] = [];
+  const batches: Promise<ApiVideo[]>[] = [];
+  let pageToken = "";
+  for (let page = 0; page < MAX_PLAYLIST_PAGES; page++) {
+    const params: Record<string, string> = {
+      part: "contentDetails",
+      playlistId: id,
+      maxResults: "50",
+      fields: "nextPageToken,items/contentDetails/videoId",
+    };
+    if (pageToken) params.pageToken = pageToken;
+    const data = await api<PlaylistPage>("/playlistItems", params);
+    const found = (data.items ?? []).map((i) => i.contentDetails?.videoId).filter((v): v is string => !!v);
+    ids.push(...found);
+    const batch = videosById(found);
+    batch.catch(() => {}); // Reported by Promise.all below, unless a later page fails first.
+    batches.push(batch);
+    pageToken = data.nextPageToken ?? "";
+    if (!pageToken) break;
+  }
+  return { ids, details: (await Promise.all(batches)).flat(), truncated: pageToken !== "" };
+}
+
 async function playlistCached(id: string): Promise<Outcome<Playlist>> {
   "use cache: remote";
   return capture(async () => {
-    const meta = await api<{ items?: { snippet?: { title?: string; channelTitle?: string } }[] }>("/playlists", {
-      part: "snippet",
-      id,
-      fields: "items/snippet(title,channelTitle)",
-    });
+    const [meta, { ids, details, truncated }] = await Promise.all([
+      api<PlaylistInfo>("/playlists", { part: "snippet", id, fields: "items/snippet/title" }),
+      playlistVideos(id),
+    ]);
     const info = meta.items?.[0]?.snippet;
     if (!info) throw new YouTubeError("notFound");
-
-    const ids: string[] = [];
-    let pageToken = "";
-    let truncated = false;
-    for (let page = 0; page < MAX_PLAYLIST_PAGES; page++) {
-      const params: Record<string, string> = {
-        part: "contentDetails",
-        playlistId: id,
-        maxResults: "50",
-        fields: "nextPageToken,items/contentDetails/videoId",
-      };
-      if (pageToken) params.pageToken = pageToken;
-      const data = await api<{ nextPageToken?: string; items?: { contentDetails?: { videoId?: string } }[] }>(
-        "/playlistItems",
-        params,
-      );
-      for (const item of data.items ?? []) {
-        const vid = item.contentDetails?.videoId;
-        if (vid) ids.push(vid);
-      }
-      pageToken = data.nextPageToken ?? "";
-      if (!pageToken) break;
-      if (page === MAX_PLAYLIST_PAGES - 1) truncated = true;
-    }
-
-    const details: ApiVideo[] = [];
-    for (let i = 0; i < ids.length; i += 50) details.push(...(await videosById(ids.slice(i, i + 50))));
     const byId = new Map(details.map((v) => [v.id, v]));
 
-    const items: Playlist["items"] = [];
+    const items: PlaylistItem[] = [];
     const seen = new Set<string>();
     for (const vid of ids) {
       const v = byId.get(vid);
@@ -321,16 +343,13 @@ async function playlistCached(id: string): Promise<Outcome<Playlist>> {
       const summary = toSummary(v);
       if (!summary) continue;
       seen.add(vid);
-      const { snippet: _snippet, ...rest } = summary;
-      void _snippet;
-      items.push(rest);
+      items.push(toPlaylistItem(summary));
     }
     if (items.length === 0) throw new YouTubeError("notFound");
 
     return {
       id,
       title: info.title ?? "Playlist",
-      channelTitle: info.channelTitle ?? "",
       items,
       totalSec: items.reduce((sum, v) => sum + (v.durationSec ?? 0), 0),
       truncated,

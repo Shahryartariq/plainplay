@@ -16,14 +16,19 @@ const FAKE_IFRAME_API = `
       emit: function (s) { this.state = s; opts.events.onStateChange && opts.events.onStateChange({ target: self, data: s }); },
       error: function (code) { opts.events.onError && opts.events.onError({ target: self, data: code }); } };
     window.__fakePlayer = state;
-    this.playVideo = function () { state.plays++; state.emit(1); };
-    this.pauseVideo = function () { state.emit(2); };
-    this.seekTo = function (s) { state.time = s; state.seeks.push(s); };
-    this.getCurrentTime = function () { return state.time; };
-    this.getDuration = function () { return 1342; };
-    this.getIframe = function () { return iframe; };
+    // Like the real API, the methods only exist once the player is ready.
+    function ready() {
+      self.playVideo = function () { state.plays++; state.emit(1); };
+      self.pauseVideo = function () { state.emit(2); };
+      self.seekTo = function (s) { state.time = s; state.seeks.push(s); };
+      self.getCurrentTime = function () { return state.time; };
+      self.getDuration = function () { return 1342; };
+      self.getIframe = function () { return iframe; };
+      opts.events.onReady && opts.events.onReady({ target: self, data: null });
+    }
     this.destroy = function () { iframe.remove(); };
-    setTimeout(function () { opts.events.onReady && opts.events.onReady({ target: self, data: null }); }, 30);
+    if (window.__fakePlayerNeverReady) return;
+    setTimeout(ready, 30);
   }
   window.YT = { Player: FakePlayer };
   if (window.onYouTubeIframeAPIReady) window.onYouTubeIframeAPIReady();
@@ -64,6 +69,18 @@ export async function player(page: Page): Promise<FakePlayerState> {
 
 export async function emit(page: Page, state: number) {
   await page.evaluate((s) => (window as unknown as { __fakePlayer: { emit(n: number): void } }).__fakePlayer.emit(s), state);
+}
+
+/** Moves the fake player's clock, as if that much of the video had played. */
+export async function setTime(page: Page, seconds: number) {
+  await page.evaluate((t) => {
+    (window as unknown as { __fakePlayer: { time: number } }).__fakePlayer.time = t;
+  }, seconds);
+}
+
+/** The saved place for a video, in seconds. */
+export async function savedPlace(page: Page, id: string): Promise<number | undefined> {
+  return page.evaluate((v) => JSON.parse(localStorage.getItem("plainplay:positions") ?? "{}")[v]?.[0], id);
 }
 
 export async function waitForPlayer(page: Page) {

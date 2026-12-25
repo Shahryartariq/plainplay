@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   formatClock,
   formatDate,
+  cutText,
   formatSpan,
   normalizeQuery,
   parseIsoDuration,
   spokenDuration,
   timeAgo,
+  waitText,
 } from "@/lib/format";
 import { tokenizeDescription, timestampToSeconds } from "@/lib/text";
 import { RateLimiter, clientKey } from "@/lib/rate-limit";
@@ -67,6 +69,25 @@ describe("normalizeQuery", () => {
   });
 });
 
+describe("cutText", () => {
+  it("never leaves half an emoji, which would break links", () => {
+    const query = normalizeQuery(`${"a".repeat(119)}😀`);
+    expect(query).toBe("a".repeat(119));
+    expect(() => encodeURIComponent(query)).not.toThrow();
+    expect(cutText("ab😀cd", 4)).toBe("ab😀");
+    expect(normalizeQuery("\ud83d")).toBe("");
+  });
+});
+
+describe("waitText", () => {
+  it("rounds up to whole minutes", () => {
+    expect(waitText(undefined)).toBe("in a minute");
+    expect(waitText(5)).toBe("in a minute");
+    expect(waitText(61)).toBe("in 2 minutes");
+    expect(waitText(600)).toBe("in 10 minutes");
+  });
+});
+
 describe("tokenizeDescription", () => {
   it("finds links and timestamps", () => {
     const tokens = tokenizeDescription("0:00 Intro\n1:05:30 Deep dive (see https://example.com/a).");
@@ -85,6 +106,18 @@ describe("tokenizeDescription", () => {
     expect(tokenizeDescription("at 1:75").some((t) => t.kind === "time")).toBe(false);
     expect(tokenizeDescription("12:30:45:10").some((t) => t.kind === "time")).toBe(false);
     expect(timestampToSeconds("1:60")).toBeNull();
+  });
+
+  it("keeps brackets that belong to a link", () => {
+    const hrefs = (text: string) => tokenizeDescription(text).flatMap((t) => (t.kind === "link" ? [t.href] : []));
+    expect(hrefs("https://en.wikipedia.org/wiki/Rust_(film)")).toEqual(["https://en.wikipedia.org/wiki/Rust_(film)"]);
+    expect(hrefs("(https://en.wikipedia.org/wiki/Rust_(film)).")).toEqual(["https://en.wikipedia.org/wiki/Rust_(film)"]);
+    expect(hrefs("(see https://example.com/a)")).toEqual(["https://example.com/a"]);
+  });
+
+  it("keeps every character of the text", () => {
+    const text = "0:00 a https://x.co/a). 1:99 (b) https://x.co/(c)!\n12:34";
+    expect(tokenizeDescription(text).map((t) => t.value).join("")).toBe(text);
   });
 
   it("never turns javascript: into a link", () => {

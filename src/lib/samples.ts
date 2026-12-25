@@ -137,14 +137,12 @@ export function sampleVideo(id: string): VideoDetail {
 export function samplePlaylist(id: string): Playlist {
   if (id !== SAMPLE_PLAYLIST_ID) throw new YouTubeError("notFound");
   const items = PLAYLIST_IDS.map((vid) => {
-    const { snippet: _snippet, ...rest } = ALL.find((v) => v.id === vid)!;
-    void _snippet;
-    return rest;
+    const { id: videoId, title, durationSec, live, thumbnail } = ALL.find((v) => v.id === vid)!;
+    return { id: videoId, title, durationSec, live, thumbnail };
   });
   return {
     id,
     title: "Web development, start to finish",
-    channelTitle: "Plain Code",
     items,
     totalSec: items.reduce((sum, v) => sum + (v.durationSec ?? 0), 0),
     truncated: false,

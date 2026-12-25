@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatClock } from "@/lib/format";
 import { youtubeWatchUrl } from "@/lib/youtube-url";
 import { EyeIcon, ExternalIcon, NextIcon, PlayIcon, ReplayIcon } from "../icons";
 import { startNavigation } from "../nav-progress";
 import { read as readPrefs, usePrefs } from "../use-prefs";
-import { clearPosition, getPosition, setPosition } from "./positions";
+import { markWatched, setLastPlayed } from "./courses";
+import { MIN_SECONDS, clearPosition, getPosition, isNearEnd, setPosition } from "./positions";
 import { STATE, loadYouTubeApi, playerErrorMessage, type YTPlayer } from "./youtube-api";
 
 export const SEEK_EVENT = "plainplay:seek";
@@ -32,6 +33,8 @@ interface Props {
 
 const SHIELD_DELAY = 600;
 const AUTOPLAY_SECONDS = 5;
+/** A blocked player frame reports nothing at all, so stop waiting at some point. */
+const READY_TIMEOUT = 20_000;
 
 export function Player({ id, title, embeddable, list, start, next, thumbnail }: Props) {
   const router = useRouter();
@@ -50,15 +53,49 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
     nextRef.current = next;
   }, [next]);
 
+  // The player's methods only exist once it is ready. A jump asked for earlier waits here.
+  const ready = useRef(false);
+  const pendingSeek = useRef<number | null>(null);
+  // Where playback should begin. Until the player gets there it may be showing an
+  // ad and reporting 0, which must not replace the saved place.
+  const expectedStart = useRef(0);
+  const inPlayback = useRef(false);
+
   const saveNow = useCallback(() => {
     const p = playerRef.current;
-    if (!p) return;
-    try {
-      setPosition(id, p.getCurrentTime(), p.getDuration());
-    } catch {
-      // Player not ready yet.
+    if (!p || !ready.current || !inPlayback.current) return;
+    const seconds = p.getCurrentTime();
+    const duration = p.getDuration();
+    if (seconds < expectedStart.current - 5) return;
+    expectedStart.current = 0;
+    setPosition(id, seconds, duration);
+    if (isNearEnd(seconds, duration) && seconds > duration * 0.9) markWatched(id);
+    // A quick look at a video doesn't change where you are in a course.
+    if (list && seconds >= MIN_SECONDS) setLastPlayed(list, id);
+  }, [id, list]);
+
+  const seek = useCallback((seconds: number) => {
+    const p = playerRef.current;
+    if (!p || !ready.current) {
+      pendingSeek.current = seconds;
+      return;
     }
-  }, [id]);
+    expectedStart.current = 0;
+    p.seekTo(seconds, true);
+    p.playVideo();
+  }, []);
+
+  // Next.js keeps the page around, hidden, after you leave it. Coming back starts
+  // a new player, so nothing about the old one may survive, least of all a countdown.
+  useLayoutEffect(() => {
+    if (!embeddable) return;
+    return () => {
+      setStatus("loading");
+      setCountdown(null);
+      setResumedAt(null);
+      setPeek(false);
+    };
+  }, [embeddable]);
 
   // Create the player. Re-created only when the video (or a retry) changes.
   useEffect(() => {
@@ -70,10 +107,13 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
     host.appendChild(mount);
 
     const startAt = start ?? getPosition(id);
+    expectedStart.current = startAt ?? 0;
+    let readyTimer: number | undefined;
 
     loadYouTubeApi()
       .then((YT) => {
         if (cancelled) return;
+        readyTimer = window.setTimeout(() => setStatus("blocked"), READY_TIMEOUT);
         playerRef.current = new YT.Player(mount, {
           host: "https://www.youtube-nocookie.com",
           videoId: id,
@@ -92,9 +132,16 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
           events: {
             onReady: (e) => {
               if (cancelled) return;
+              window.clearTimeout(readyTimer);
+              ready.current = true;
               e.target.getIframe().setAttribute("title", `${title} (video player)`);
               setStatus("ready");
-              if (startAt && start === undefined) setResumedAt(startAt);
+              if (pendingSeek.current !== null) {
+                seek(pendingSeek.current);
+                pendingSeek.current = null;
+              } else if (startAt && start === undefined) {
+                setResumedAt(startAt);
+              }
             },
             onStateChange: (e) => {
               if (cancelled) return;
@@ -102,6 +149,7 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
               switch (e.data) {
                 case STATE.PLAYING:
                 case STATE.BUFFERING:
+                  inPlayback.current = true;
                   setStatus("playing");
                   setPeek(false);
                   setCountdown(null);
@@ -112,7 +160,10 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
                   shieldTimer.current = window.setTimeout(() => setStatus("paused"), SHIELD_DELAY);
                   break;
                 case STATE.ENDED:
+                  inPlayback.current = false;
                   clearPosition(id);
+                  markWatched(id);
+                  if (list) setLastPlayed(list, id);
                   setStatus("ended");
                   setResumedAt(null);
                   if (nextRef.current && readPrefs().autoplayNext) setCountdown(AUTOPLAY_SECONDS);
@@ -121,6 +172,7 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
             },
             onError: (e) => {
               if (cancelled) return;
+              window.clearTimeout(readyTimer);
               setErrorText(playerErrorMessage(e.data));
               setStatus("error");
             },
@@ -134,6 +186,10 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
     return () => {
       cancelled = true;
       window.clearTimeout(shieldTimer.current);
+      window.clearTimeout(readyTimer);
+      saveNow();
+      ready.current = false;
+      inPlayback.current = false;
       try {
         playerRef.current?.destroy();
       } catch {
@@ -142,7 +198,7 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
       playerRef.current = null;
       host.replaceChildren();
     };
-    // `title` and `start` are read once per video on purpose.
+    // `title`, `list` and `start` are read once per video on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, embeddable, attempt]);
 
@@ -162,33 +218,40 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
   useEffect(() => {
     const onSeek = (e: Event) => {
       const seconds = (e as CustomEvent<number>).detail;
-      const p = playerRef.current;
-      if (!p || typeof seconds !== "number") return;
-      p.seekTo(seconds, true);
-      p.playVideo();
+      if (typeof seconds !== "number") return;
+      seek(seconds);
       const rect = hostRef.current?.getBoundingClientRect();
       if (rect && (rect.top < 0 || rect.bottom > window.innerHeight)) {
-        hostRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        hostRef.current?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
       }
     };
     window.addEventListener(SEEK_EVENT, onSeek);
     return () => window.removeEventListener(SEEK_EVENT, onSeek);
-  }, []);
+  }, [seek]);
 
-  // Autoplay countdown for the next video in a playlist.
+  // A new start time for the same video (a pasted link) moves the player too.
+  const appliedStart = useRef(start);
   useEffect(() => {
-    if (countdown === null) return;
-    if (countdown <= 0) {
-      const target = nextRef.current;
-      if (target) {
-        startNavigation();
-        router.push(target.href);
-      }
-      return;
-    }
-    const timer = window.setTimeout(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
+    if (appliedStart.current === start) return;
+    appliedStart.current = start;
+    if (start !== undefined) seek(start);
+  }, [start, seek]);
+
+  const goNext = useCallback(() => {
+    setCountdown(null);
+    if (!nextRef.current) return;
+    startNavigation();
+    router.push(nextRef.current.href);
+  }, [router]);
+
+  // Autoplay countdown for the next video in a playlist. Turning autoplay off stops it.
+  const counting = countdown !== null && prefs.autoplayNext;
+  useEffect(() => {
+    if (!counting) return;
+    const timer = window.setTimeout(() => (countdown > 1 ? setCountdown(countdown - 1) : goNext()), 1000);
     return () => window.clearTimeout(timer);
-  }, [countdown, router]);
+  }, [counting, countdown, goNext]);
 
   // The resume note fades out by itself.
   useEffect(() => {
@@ -200,9 +263,13 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
   const play = () => playerRef.current?.playVideo();
   const replay = () => {
     setCountdown(null);
-    playerRef.current?.seekTo(0, true);
-    playerRef.current?.playVideo();
+    seek(0);
   };
+  const nextButton = next && (
+    <button type="button" className="button" onClick={goNext}>
+      <NextIcon width={18} height={18} /> Next in playlist
+    </button>
+  );
 
   const showShield = status === "paused" && prefs.pauseShield && !peek;
   const youtubeUrl = youtubeWatchUrl(id, list, start);
@@ -237,25 +304,15 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
               <button type="button" className="button button--ghost" onClick={replay}>
                 <ReplayIcon width={18} height={18} /> Watch again
               </button>
-              {next && (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setCountdown(null);
-                    startNavigation();
-                    router.push(next.href);
-                  }}
-                >
-                  <NextIcon width={18} height={18} /> Next in playlist
-                </button>
-              )}
+              {nextButton}
             </div>
             {next && (
-              <p className="player__next" aria-live="polite">
-                {countdown !== null ? (
+              <p className="player__next">
+                {counting ? (
                   <>
-                    Up next in {countdown}s: <strong>{next.title}</strong>{" "}
+                    <span className="player__next-clock" aria-hidden>
+                      Up next in {countdown}s: <strong>{next.title}</strong>
+                    </span>{" "}
                     <button type="button" className="text-button" onClick={() => setCountdown(null)}>
                       Cancel
                     </button>
@@ -289,6 +346,7 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
                     Try again
                   </button>
                 )}
+                {nextButton}
                 <a className="button button--ghost" href={youtubeUrl} target="_blank" rel="noopener noreferrer">
                   Watch on YouTube <ExternalIcon width={16} height={16} />
                 </a>
@@ -298,6 +356,11 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
         )}
       </div>
 
+      {/* Says it once. The visible countdown changes every second. */}
+      <p className="visually-hidden player__announce" aria-live="polite">
+        {status === "ended" && (next && counting ? `Up next: ${next.title}` : "The video has ended.")}
+      </p>
+
       <p className="player__toast" aria-live="polite" data-visible={resumedAt !== null ? "" : undefined}>
         {resumedAt !== null && (
           <>
@@ -305,7 +368,7 @@ export function Player({ id, title, embeddable, list, start, next, thumbnail }: 
             <button type="button" className="text-button" onClick={() => {
               setResumedAt(null);
               clearPosition(id);
-              playerRef.current?.seekTo(0, true);
+              seek(0);
             }}>
               Start from the beginning
             </button>

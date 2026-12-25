@@ -31,7 +31,7 @@ export function NavProgress() {
   useEffect(() => {
     const begin = () => setState((s) => ({ phase: "loading", from: s.phase === "loading" ? s.from : currentUrl() }));
     const onClick = (e: MouseEvent) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = (e.target as HTMLElement | null)?.closest("a");
       if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
       const href = a.getAttribute("href");
@@ -42,10 +42,11 @@ export function NavProgress() {
       begin();
     };
     window.addEventListener(EVENT, begin);
-    document.addEventListener("click", onClick);
+    // Capture phase, because next/link cancels the click before it bubbles up to here.
+    document.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener(EVENT, begin);
-      document.removeEventListener("click", onClick);
+      document.removeEventListener("click", onClick, true);
     };
   }, []);
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { hrefForInput, parseYouTubeInput } from "@/lib/youtube-url";
+import { MAX_INPUT, hrefForInput, parseYouTubeInput, unsupportedMessage } from "@/lib/youtube-url";
 import { normalizeQuery } from "@/lib/format";
 import { CloseIcon, SearchIcon } from "./icons";
 import { startNavigation } from "./nav-progress";
@@ -36,21 +36,21 @@ export function SearchForm({ defaultValue = "", size = "compact", autoFocus = fa
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // From the box itself: text typed while the page was loading may not be in state yet.
+    const value = inputRef.current?.value ?? "";
     const text = normalizeQuery(value);
     if (!text) {
       inputRef.current?.focus();
       return;
     }
-    const parsed = parseYouTubeInput(text);
+    // Read the link from the full text: a search is cut short, a link must not be.
+    const parsed = parseYouTubeInput(value);
     if (parsed?.type === "unsupported") {
-      setMessage(
-        parsed.reason === "channel"
-          ? "Channel links aren't supported. Paste a link to a video or a playlist."
-          : "That YouTube link isn't one Plainplay can open. Paste a link to a video or a playlist.",
-      );
+      setMessage(unsupportedMessage(parsed.reason));
       return;
     }
     setMessage("");
+    if (parsed) setValue("");
     const href = parsed ? hrefForInput(parsed) : `/search?q=${encodeURIComponent(text)}`;
     inputRef.current?.blur();
     if (href === `${location.pathname}${location.search}`) {
@@ -84,7 +84,7 @@ export function SearchForm({ defaultValue = "", size = "compact", autoFocus = fa
         enterKeyHint="search"
         autoComplete="off"
         spellCheck={false}
-        maxLength={300}
+        maxLength={MAX_INPUT}
         placeholder={size === "large" ? "Search, or paste a YouTube link" : "Search or paste a link"}
         value={value}
         autoFocus={autoFocus}

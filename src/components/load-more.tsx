@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { waitText } from "@/lib/format";
 import type { LengthFilter, SearchResult, SortOrder, VideoSummary } from "@/lib/types";
 import { ResultItem } from "./result-item";
 
@@ -16,7 +17,6 @@ interface Props {
 
 const MESSAGES: Record<string, string> = {
   quota: "YouTube's daily limit for searches has been reached. Try again tomorrow.",
-  rateLimited: "That's a lot of searches. Wait a minute and try again.",
 };
 
 export function LoadMore({ q, length, sort, nextPageToken, startIndex, initialIds }: Props) {
@@ -36,7 +36,11 @@ export function LoadMore({ q, length, sort, nextPageToken, startIndex, initialId
       const res = await fetch(`/api/search?${params.toString()}`, { headers: { Accept: "application/json" } });
       const data = (await res.json().catch(() => null)) as (SearchResult & { error?: string }) | null;
       if (!res.ok || !data || data.error) {
-        setError(MESSAGES[data?.error ?? ""] ?? "Couldn't load more videos. Try again.");
+        setError(
+          res.status === 429
+            ? `That's a lot of searches. Try again ${waitText(Number(res.headers.get("Retry-After")) || undefined)}.`
+            : (MESSAGES[data?.error ?? ""] ?? "Couldn't load more videos. Try again."),
+        );
         return;
       }
       // YouTube sometimes repeats a video across pages.
@@ -72,7 +76,8 @@ export function LoadMore({ q, length, sort, nextPageToken, startIndex, initialId
           </p>
         )}
         {token ? (
-          <button type="button" className="button button--ghost" onClick={load} disabled={loading} aria-busy={loading}>
+          // aria-disabled, not disabled: a disabled button would drop keyboard focus.
+          <button type="button" className="button button--ghost" onClick={load} aria-disabled={loading} aria-busy={loading}>
             {loading && <span className="spinner spinner--small" aria-hidden />}
             {loading ? "Loading…" : "Load more"}
           </button>

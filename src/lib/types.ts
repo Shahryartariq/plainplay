@@ -54,11 +54,12 @@ export interface SearchResult {
   nextPageToken: string | null;
 }
 
+export type PlaylistItem = Pick<VideoSummary, "id" | "title" | "durationSec" | "live" | "thumbnail">;
+
 export interface Playlist {
   id: string;
   title: string;
-  channelTitle: string;
-  items: Omit<VideoSummary, "snippet">[];
+  items: PlaylistItem[];
   totalSec: number;
   /** True when the playlist is longer than Plainplay loads. */
   truncated: boolean;
