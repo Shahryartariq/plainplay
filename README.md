@@ -116,6 +116,10 @@ docker run -p 3000:3000 -e YOUTUBE_API_KEY=your-key plainplay
 
 No accounts, analytics or ads. Settings, watch positions and finished videos stay in your browser. Read the [privacy page](https://plainplay.vercel.app/privacy).
 
+## License
+
+[MIT](LICENSE)
+
 ---
 
 Built by [Muhammad Shehryar](https://github.com/Shahryartariq). Plainplay is not affiliated with YouTube or Google.
